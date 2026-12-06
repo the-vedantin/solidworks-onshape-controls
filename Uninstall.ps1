@@ -38,7 +38,6 @@ $RepoRoot = $PSScriptRoot
 
 $BackupDir     = Join-Path $RepoRoot 'backup'
 $InstallDir    = Join-Path $env:LOCALAPPDATA 'SW-Onshape-Controls'
-$InstallScript = Join-Path $InstallDir 'SolidWorksOnshapeControls.ahk'
 
 Say ''
 Say '  Onshape Controls for SolidWorks - uninstall' Cyan
@@ -72,7 +71,7 @@ Step 'Mouse layer'
 $stopped = 0
 try {
     Get-CimInstance Win32_Process -Filter "Name='AutoHotkey64.exe'" -ErrorAction Stop |
-        Where-Object { $_.CommandLine -and $_.CommandLine -like "*$InstallScript*" } |
+        Where-Object { $_.CommandLine -and $_.CommandLine -like '*SolidWorksOnshapeControls.ahk*' } |
         ForEach-Object {
             Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue
             $stopped++
@@ -87,6 +86,12 @@ if ($removedShortcuts.Count -gt 0) {
     $removedShortcuts | ForEach-Object { Say "  removed Startup shortcut -> $_" Green }
 } else {
     Say '  no Startup shortcut' DarkGray
+}
+
+# No -BackupDir here: the installer already saved the entries that predate it,
+# and backing up our own shortcut would just restore it again below.
+foreach ($restored in @(Restore-ScriptStartupShortcuts -BackupDir $BackupDir)) {
+    Say "  restored your original Startup shortcut -> $restored" Green
 }
 
 if (Test-Path $InstallDir) {

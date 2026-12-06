@@ -349,8 +349,8 @@ else {
     # Exactly one copy may run, and exactly one may autostart.
     Stop-ControlsProcesses
     if (-not $NoAutostart) {
-        foreach ($dupe in @(Remove-ScriptStartupShortcuts -KeepName (Split-Path $startupShortcut -Leaf))) {
-            Say "  removed duplicate startup shortcut -> $dupe" Yellow
+        foreach ($dupe in @(Remove-ScriptStartupShortcuts -KeepName (Split-Path $startupShortcut -Leaf) -BackupDir $BackupDir)) {
+            Say "  set aside an older startup shortcut -> $dupe" Yellow
         }
     }
 

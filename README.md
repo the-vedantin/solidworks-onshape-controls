@@ -42,15 +42,17 @@ SolidWorks running.
 
 Unzip this repo somewhere you will keep it, for example `Documents\solidworks-onshape-controls`.
 
-Then either:
-
-- Right-click **`Install.ps1`** > **Run with PowerShell**
-  (on Windows 11 it is under *Show more options*), or
-- Open PowerShell in the folder and run:
+Open PowerShell in that folder — click the address bar in File Explorer, type `powershell`, press Enter —
+and run:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\Install.ps1
 ```
+
+Use that line even if you normally just right-click a script > *Run with PowerShell*: files that came
+out of a downloaded zip are tagged as coming from the internet, and Windows refuses to run those by
+default. The line above lifts that for this one script. If Windows still complains, right-click
+`Install.ps1` > *Properties* > tick **Unblock** > OK, and run it again.
 
 If you would rather see what it will do before it does it, add `-DryRun`:
 
@@ -79,6 +81,10 @@ right-drag in the graphics area should rotate.
 
 The AutoHotkey script shows a green **H** in the system tray. If it is there, the mouse layer is
 live. Right-click the tray icon > *Exit* to stop it.
+
+Then **close SolidWorks and open it again**, and check `C` still gives you Circle. SolidWorks rewrites
+its shortcut table when it exits, so the second launch is the real confirmation that the shortcuts
+stuck — if they did not, [Troubleshooting](#troubleshooting) has the two things that cause it.
 
 ---
 
@@ -177,12 +183,12 @@ is kept, so a later `Uninstall.ps1` still restores the shortcuts you had before 
 **Only want one layer.**
 
 ```powershell
-.\Install.ps1 -NoKeybinds    # mouse only
-.\Install.ps1 -NoAutostart   # keyboard + start the script now, but not at login
+powershell -ExecutionPolicy Bypass -File .\Install.ps1 -NoKeybinds    # mouse only
+powershell -ExecutionPolicy Bypass -File .\Install.ps1 -NoAutostart   # both, but not at login
 ```
 
-**Hand-install the shortcuts.** `.\Install.ps1 -ExportReg` writes
-`build\onshape-keybinds-2026.reg`; close SolidWorks and double-click it to merge.
+**Hand-install the shortcuts.** Add `-ExportReg` to write `build\onshape-keybinds-2026.reg` instead of
+installing; close SolidWorks and double-click that file to merge it.
 
 ---
 
@@ -220,9 +226,9 @@ form above. If the file came from a zip that Windows flagged, right-click `Insta
 *Properties* > **Unblock**.
 
 **A key does something different on my SolidWorks version.**
-Command IDs are stable across recent releases, but if one does not match on yours, remap that key
-once in *Tools > Customize > Keyboard* and skip future `Install.ps1` runs, or edit the JSON and
-change the `command` ID.
+The command IDs come from SolidWorks' own menu resources and are not expected to change between
+recent releases, but this was only exercised on 2026. If one does not match on yours, remap that key
+once in *Tools > Customize > Keyboard*, or edit the JSON and change the `command` ID.
 
 ---
 
@@ -234,9 +240,10 @@ Close SolidWorks, then:
 powershell -ExecutionPolicy Bypass -File .\Uninstall.ps1
 ```
 
-It stops the script, removes the Startup shortcut and the installed copy, and replays the revert
+It stops the script, removes its Startup shortcut and the installed copy, and replays the revert
 point in `backup\`: shortcuts the installer created are deleted, shortcuts it overwrote get their
-old values back. Your `backup\` .reg files are never deleted, so you can replay any of them later.
+old values back, and a Startup entry that was already there (your own copy of the script, say) is put
+back the way it was. The `.reg` files in `backup\` are never deleted, so you can replay one later.
 If you installed for more than one SolidWorks year, run it again with `-BackupFile <name>` for the
 other one — it tells you the file name.
 
@@ -250,7 +257,8 @@ Uninstall.ps1                      puts everything back
 common.ps1                         helpers both scripts share
 ahk/SolidWorksOnshapeControls.ahk  the mouse layer (AutoHotkey v2)
 keybinds/onshape-keybinds.json     the keyboard mapping table
-backup/                            created on install: your original shortcuts
+backup/                            created on install: your original shortcuts and
+                                   any Startup entry it set aside
 build/                             created by -ExportReg
 ```
 

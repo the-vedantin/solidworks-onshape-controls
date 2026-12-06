@@ -74,8 +74,10 @@ function Get-RevertPoints {
 function Remove-ScriptStartupShortcuts {
     # Any Startup shortcut launching a copy of SolidWorksOnshapeControls.ahk
     # puts a SECOND mouse hook on right-drag alongside ours. -KeepName spares
-    # the one the installer is about to create. Returns the names removed.
-    param([string] $KeepName)
+    # the one the installer is about to create, but every other one is copied
+    # into -BackupDir first so Uninstall can put the user's own entry back.
+    # Returns the names removed.
+    param([string] $KeepName, [string] $BackupDir)
 
     $removed = @()
     $startupDir = [Environment]::GetFolderPath('Startup')
@@ -84,10 +86,37 @@ function Remove-ScriptStartupShortcuts {
         if ($KeepName -and $file.Name -eq $KeepName) { continue }
         try { $sc = $shell.CreateShortcut($file.FullName) } catch { continue }
         $launch = "$($sc.TargetPath) $($sc.Arguments)"
-        if ($launch -like '*SolidWorksOnshapeControls.ahk*') {
-            Remove-Item -LiteralPath $file.FullName -Force -ErrorAction SilentlyContinue
-            $removed += $file.Name
+        if ($launch -notlike '*SolidWorksOnshapeControls.ahk*') { continue }
+
+        if ($BackupDir) {
+            $keep = Join-Path (Join-Path $BackupDir 'startup') $file.Name
+            if (-not (Test-Path $keep)) {
+                New-Item -ItemType Directory -Path (Split-Path $keep) -Force | Out-Null
+                Copy-Item -LiteralPath $file.FullName -Destination $keep -Force
+            }
         }
+
+        Remove-Item -LiteralPath $file.FullName -Force -ErrorAction SilentlyContinue
+        $removed += $file.Name
     }
     return $removed
+}
+
+function Restore-ScriptStartupShortcuts {
+    # Gives back the Startup shortcuts the installer moved aside, so a machine
+    # that had its own entry ends up exactly as it started.
+    param([string] $BackupDir)
+
+    $saved = Join-Path $BackupDir 'startup'
+    if (-not (Test-Path $saved)) { return @() }
+
+    $restored = @()
+    $startupDir = [Environment]::GetFolderPath('Startup')
+    foreach ($file in @(Get-ChildItem $saved -Filter '*.lnk' -ErrorAction SilentlyContinue)) {
+        $dest = Join-Path $startupDir $file.Name
+        if (Test-Path $dest) { continue }
+        Copy-Item -LiteralPath $file.FullName -Destination $dest -Force
+        $restored += $file.Name
+    }
+    return $restored
 }
