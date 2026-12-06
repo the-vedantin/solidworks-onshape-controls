@@ -52,6 +52,21 @@ if ((Get-Process SLDWORKS -ErrorAction SilentlyContinue) -and -not $Force) {
     exit 1
 }
 
+# Resolve -BackupFile before anything is deleted, so a mistyped name cannot
+# leave the machine half-uninstalled. Relative names are tried against the
+# current directory, the repo root, and backup\.
+$explicitRevert = $null
+if ($BackupFile) {
+    $candidates = @($BackupFile)
+    if (-not [System.IO.Path]::IsPathRooted($BackupFile)) {
+        $candidates += (Join-Path $RepoRoot $BackupFile)
+        $candidates += (Join-Path $BackupDir $BackupFile)
+    }
+    $hit = $candidates | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1
+    if (-not $hit) { throw "No such revert file: $BackupFile" }
+    $explicitRevert = (Resolve-Path -LiteralPath $hit).Path
+}
+
 # ------------------------------------------------------- 1. stop the mouse layer
 Step 'Mouse layer'
 $stopped = 0
@@ -67,10 +82,9 @@ try {
 }
 if ($stopped -gt 0) { Say "  stopped $stopped running script(s)" Green } else { Say '  nothing was running' DarkGray }
 
-$lnk = Join-Path ([Environment]::GetFolderPath('Startup')) 'SolidWorks Onshape Controls.lnk'
-if (Test-Path $lnk) {
-    Remove-Item -LiteralPath $lnk -Force
-    Say '  removed Startup shortcut' Green
+$removedShortcuts = @(Remove-ScriptStartupShortcuts)
+if ($removedShortcuts.Count -gt 0) {
+    $removedShortcuts | ForEach-Object { Say "  removed Startup shortcut -> $_" Green }
 } else {
     Say '  no Startup shortcut' DarkGray
 }
@@ -83,15 +97,10 @@ if (Test-Path $InstallDir) {
 # ---------------------------------------------------------- 2. restore keyboard
 Step 'Keyboard layer'
 
-$revertFile = $null
-if ($BackupFile) {
-    if (-not (Test-Path $BackupFile)) { throw "No such file: $BackupFile" }
-    $revertFile = (Resolve-Path $BackupFile).Path
-}
-elseif (Test-Path $BackupDir) {
-    $revertFile = Get-ChildItem $BackupDir -Filter 'customaccel-v*.reg' -ErrorAction SilentlyContinue |
-        Sort-Object LastWriteTime -Descending |
-        Select-Object -First 1 -ExpandProperty FullName
+$revertFile = $explicitRevert
+if (-not $revertFile) {
+    $points = @(Get-RevertPoints -BackupDir $BackupDir)
+    if ($points.Count -gt 0) { $revertFile = $points[-1].FullName }   # newest: the year installed last
 }
 
 if ($revertFile) {
@@ -100,8 +109,7 @@ if ($revertFile) {
     Say "  replayed $(Split-Path $revertFile -Leaf)" Green
     Say '  SolidWorks shortcuts are back to how they were before the install.' Green
 
-    $others = @(Get-ChildItem $BackupDir -Filter 'customaccel-v*.reg' -ErrorAction SilentlyContinue |
-        Where-Object { $_.FullName -ne $revertFile })
+    $others = @(Get-RevertPoints -BackupDir $BackupDir | Where-Object { $_.FullName -ne $revertFile })
     if ($others.Count -gt 0) {
         Say ''
         Say '  NOTE: a revert point for another SolidWorks year is still here:' Yellow

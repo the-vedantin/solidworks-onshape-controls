@@ -16,9 +16,9 @@ Two small layers, no add-ins, no admin rights, nothing installed system-wide:
 ## Requirements
 
 - Windows 10 or 11
-- SolidWorks — this was built and tested on **2026**. Nothing is hardcoded to a version (the installer
-  detects which year you have), so 2024 and 2025 are expected to work too; if one key does nothing
-  there, see [Troubleshooting](#troubleshooting)
+- SolidWorks — built and tested on **2026**. Nothing is hardcoded to a version (the installer detects
+  which year you have) and the shortcuts use SolidWorks' own menu command IDs, but other years are
+  untested: if one key does nothing on yours, see [Troubleshooting](#troubleshooting)
 - [AutoHotkey v2](https://www.autohotkey.com/) for the mouse layer only — the keyboard shortcuts work without it
 
 No administrator rights needed. Everything lives under your own user profile.
@@ -194,6 +194,11 @@ Close SolidWorks and run `Install.ps1` again. If that is not it, check *Tools > 
 Options > General*: if **Use simplified interface** is on, turn it off, because it can swallow custom
 shortcuts. Last resort: another add-in or a keyboard utility is claiming the key.
 
+**Rotation jumps twice, or feels like it is fighting itself.**
+Two copies of the script are running, so right-drag has two hooks on it. The installer stops other
+copies and removes Startup shortcuts that launch them, but a copy you started by hand has to be exited
+from the tray. `Get-Process AutoHotkey64` shows what is running.
+
 **Right-drag rotates but a plain right-click does nothing.**
 The script needs about 4 px of movement to treat a press as a drag. If the tray icon is gone, the
 script is not running — start it again from the Start menu shortcut, or re-run `Install.ps1`.
@@ -256,6 +261,7 @@ build/                             created by -ExportReg
 - Tested on Windows 11 with SolidWorks 2026 and AutoHotkey 2.0.
 - The mouse layer matches the graphics view by MFC class prefix (`AfxFrameOrView…`) rather than an
   exact build string, so it keeps working across SolidWorks versions.
+- MIT licensed — see [LICENSE](LICENSE).
 - Nothing here sends data anywhere, and nothing needs a login.
 - This repo covers controls only. It does not change SolidWorks' colours, templates, units or any
   other system option.

@@ -55,3 +55,39 @@ function Get-SolidWorksYear {
     }
     return "$(($years | Measure-Object -Maximum).Maximum)"
 }
+
+# Revert points are named by the one pattern both scripts must agree on.
+$RevertFilePattern = 'customaccel-v*.reg'
+
+function Get-RevertPoints {
+    # Oldest first. The FIRST revert point written for a SolidWorks year
+    # describes the machine before this tool was ever installed, so install
+    # reuses it; a later one would describe our own layout and turn uninstall
+    # into a no-op.
+    param([string] $BackupDir, [string] $Year)
+
+    if (-not (Test-Path $BackupDir)) { return @() }
+    $filter = if ($Year) { "customaccel-v$Year-*.reg" } else { $RevertFilePattern }
+    return @(Get-ChildItem $BackupDir -Filter $filter -ErrorAction SilentlyContinue | Sort-Object LastWriteTime)
+}
+
+function Remove-ScriptStartupShortcuts {
+    # Any Startup shortcut launching a copy of SolidWorksOnshapeControls.ahk
+    # puts a SECOND mouse hook on right-drag alongside ours. -KeepName spares
+    # the one the installer is about to create. Returns the names removed.
+    param([string] $KeepName)
+
+    $removed = @()
+    $startupDir = [Environment]::GetFolderPath('Startup')
+    $shell = New-Object -ComObject WScript.Shell
+    foreach ($file in @(Get-ChildItem $startupDir -Filter '*.lnk' -ErrorAction SilentlyContinue)) {
+        if ($KeepName -and $file.Name -eq $KeepName) { continue }
+        try { $sc = $shell.CreateShortcut($file.FullName) } catch { continue }
+        $launch = "$($sc.TargetPath) $($sc.Arguments)"
+        if ($launch -like '*SolidWorksOnshapeControls.ahk*') {
+            Remove-Item -LiteralPath $file.FullName -Force -ErrorAction SilentlyContinue
+            $removed += $file.Name
+        }
+    }
+    return $removed
+}

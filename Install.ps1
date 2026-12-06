@@ -91,12 +91,12 @@ function Get-AcceleratorEntries {
     # One entry per registry value key we are going to write.
     #   AddArray     = the shortcut to add
     #   SubArray     = the SolidWorks default bound to the same key, suppressed
-    param([string] $SolidWorksYear)
+    param([string] $SolidWorksYear, $Bindings)
 
     $base = "HKCU:\Software\SolidWorks\SOLIDWORKS $SolidWorksYear\Customization"
     $list = New-Object System.Collections.Generic.List[object]
 
-    foreach ($b in $bindings) {
+    foreach ($b in $Bindings) {
         $vk    = [int][char]$b.key
         $fVirt = 3 + $(if ($b.shift) { 4 } else { 0 })     # FVIRTKEY | FNOINVERT [| FSHIFT]
         $sub   = "${fVirt}_${vk}"
@@ -193,15 +193,39 @@ function Write-RegFile {
 }
 
 function Write-BindingList {
-    param([string] $Color, [switch] $ShowCommand)
-    foreach ($b in $bindings) {
+    param($Bindings, [string] $Color, [switch] $ShowCommand)
+    foreach ($b in $Bindings) {
         $label = $(if ($b.shift) { "Shift+$($b.key)" } else { "$($b.key)" })
         if ($ShowCommand) { Say ("  {0,-8} -> {1,-22} cmd={2}" -f $label, $b.action, $b.command) $Color }
         else              { Say ("  {0,-8} -> {1}" -f $label, $b.action) $Color }
     }
 }
 
-$entries = Get-AcceleratorEntries -SolidWorksYear $year
+function Find-AutoHotkey {
+    $candidates = @()
+    if ($env:LOCALAPPDATA)        { $candidates += (Join-Path $env:LOCALAPPDATA 'Programs\AutoHotkey\v2\AutoHotkey64.exe') }
+    if ($env:ProgramFiles)        { $candidates += (Join-Path $env:ProgramFiles 'AutoHotkey\v2\AutoHotkey64.exe') }
+    if (${env:ProgramFiles(x86)}) { $candidates += (Join-Path ${env:ProgramFiles(x86)} 'AutoHotkey\v2\AutoHotkey64.exe') }
+    foreach ($p in $candidates) { if ($p -and (Test-Path $p)) { return (Resolve-Path $p).Path } }
+    $cmd = Get-Command 'AutoHotkey64.exe' -ErrorAction SilentlyContinue
+    if ($cmd) { return $cmd.Source }
+    return $null
+}
+
+function Stop-ControlsProcesses {
+    # Any copy already running - ours, an older one elsewhere, or one started
+    # by hand - would be a second mouse hook on right-drag. Exactly one runs.
+    try {
+        Get-CimInstance Win32_Process -Filter "Name='AutoHotkey64.exe'" -ErrorAction Stop |
+            Where-Object { $_.CommandLine -and $_.CommandLine -like '*SolidWorksOnshapeControls.ahk*' } |
+            ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+    } catch {
+        # CIM can be unavailable; #SingleInstance Force still stops two copies
+        # of the same file from coexisting.
+    }
+}
+
+$entries = Get-AcceleratorEntries -SolidWorksYear $year -Bindings $bindings
 
 Say ''
 Say '  Onshape Controls for SolidWorks' Cyan
@@ -248,7 +272,7 @@ if (-not $NoKeybinds) {
     Step "Keyboard layer - native SolidWorks shortcuts ($year)"
 
     if ($DryRun) {
-        Write-BindingList -Color DarkGray -ShowCommand
+        Write-BindingList -Bindings $bindings -Color DarkGray -ShowCommand
         Say ("  would write {0} keys under {1}" -f $entries.Count, $Customize) DarkYellow
     }
     else {
@@ -264,8 +288,8 @@ if (-not $NoKeybinds) {
         # the one that matters: it describes the machine before this tool was
         # ever installed, so later installs reuse it instead of overwriting it
         # with our own layout (which would make uninstall a no-op).
-        $revert = Get-ChildItem $BackupDir -Filter "customaccel-v$year-*.reg" -ErrorAction SilentlyContinue |
-            Sort-Object LastWriteTime | Select-Object -First 1 -ExpandProperty FullName
+        $existing = @(Get-RevertPoints -BackupDir $BackupDir -Year $year)
+        $revert = if ($existing.Count -gt 0) { $existing[0].FullName } else { $null }
         if ($revert) {
             Say "  keeping original revert point -> $(Split-Path $revert -Leaf)" DarkGray
         }
@@ -282,7 +306,7 @@ if (-not $NoKeybinds) {
             New-ItemProperty -Path $e.Path -Name 'cmd'   -Value $e.Cmd   -PropertyType DWord -Force | Out-Null
         }
 
-        Write-BindingList -Color Green
+        Write-BindingList -Bindings $bindings -Color Green
 
         # Verify from the registry, not from what we think we wrote.
         $addRoot = "$Customize\tPlate0\Custom Accelerators\AddArray"
@@ -306,31 +330,9 @@ if (-not $NoKeybinds) {
 # ------------------------------------------------------------ 2. mouse layer
 Step 'Mouse layer - AutoHotkey v2'
 
-function Find-AutoHotkey {
-    $candidates = @()
-    if ($env:LOCALAPPDATA)       { $candidates += (Join-Path $env:LOCALAPPDATA 'Programs\AutoHotkey\v2\AutoHotkey64.exe') }
-    if ($env:ProgramFiles)       { $candidates += (Join-Path $env:ProgramFiles 'AutoHotkey\v2\AutoHotkey64.exe') }
-    if (${env:ProgramFiles(x86)}) { $candidates += (Join-Path ${env:ProgramFiles(x86)} 'AutoHotkey\v2\AutoHotkey64.exe') }
-    foreach ($p in $candidates) { if ($p -and (Test-Path $p)) { return (Resolve-Path $p).Path } }
-    $cmd = Get-Command 'AutoHotkey64.exe' -ErrorAction SilentlyContinue
-    if ($cmd) { return $cmd.Source }
-    return $null
-}
-
-$ahkExe = Find-AutoHotkey
+$ahkExe          = Find-AutoHotkey
 $installedScript = Join-Path $InstallDir 'SolidWorksOnshapeControls.ahk'
-
-function Stop-InstalledControls {
-    param([string] $ScriptPath)
-    try {
-        Get-CimInstance Win32_Process -Filter "Name='AutoHotkey64.exe'" -ErrorAction Stop |
-            Where-Object { $_.CommandLine -and $_.CommandLine -like "*$ScriptPath*" } |
-            ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
-    } catch {
-        # CIM can be unavailable; a stale instance is harmless because
-        # #SingleInstance Force makes the new copy replace it.
-    }
-}
+$startupShortcut = Join-Path ([Environment]::GetFolderPath('Startup')) 'SolidWorks Onshape Controls.lnk'
 
 if (-not $ahkExe) {
     Say '  AutoHotkey v2 was not found.' Yellow
@@ -344,23 +346,27 @@ elseif ($DryRun) {
     if (-not $NoAutostart) { Say '  would add a Startup shortcut' DarkGray }
 }
 else {
+    # Exactly one copy may run, and exactly one may autostart.
+    Stop-ControlsProcesses
+    if (-not $NoAutostart) {
+        foreach ($dupe in @(Remove-ScriptStartupShortcuts -KeepName (Split-Path $startupShortcut -Leaf))) {
+            Say "  removed duplicate startup shortcut -> $dupe" Yellow
+        }
+    }
+
     New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
     Copy-Item -LiteralPath $AhkSource -Destination $installedScript -Force
     Say "  installed -> $installedScript" Green
 
-    Stop-InstalledControls -ScriptPath $installedScript
-    Start-Sleep -Milliseconds 400
-
     if (-not $NoAutostart) {
-        $lnk = Join-Path ([Environment]::GetFolderPath('Startup')) 'SolidWorks Onshape Controls.lnk'
         $shell = New-Object -ComObject WScript.Shell
-        $sc = $shell.CreateShortcut($lnk)
+        $sc = $shell.CreateShortcut($startupShortcut)
         $sc.TargetPath       = $ahkExe
         $sc.Arguments        = '"' + $installedScript + '"'
         $sc.WorkingDirectory = $InstallDir
         $sc.Description      = 'Onshape-style mouse and pan controls for SolidWorks'
         $sc.Save()
-        Say "  startup shortcut -> $lnk" Green
+        Say "  startup shortcut -> $startupShortcut" Green
     }
 
     Start-Process -FilePath $ahkExe -ArgumentList ('"' + $installedScript + '"')
