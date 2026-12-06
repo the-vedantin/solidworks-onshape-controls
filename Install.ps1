@@ -18,8 +18,10 @@
         created, and it is started immediately.
 
     SolidWorks rewrites its own shortcut table when it exits, so it MUST be
-    closed while this runs. Everything touched is backed up to .\backup first
-    and Uninstall.ps1 replays that backup.
+    closed while this runs. Before touching anything the installer records a
+    revert point in .\backup, and Uninstall.ps1 replays it. Re-running the
+    installer keeps the FIRST revert point for that SolidWorks year, so
+    uninstalling after several installs still restores the pre-install state.
 
     No administrator rights are needed and nothing is installed system-wide.
 
@@ -27,7 +29,8 @@
     SolidWorks year to target (2024, 2025, 2026, ...). Default: newest found.
 
 .PARAMETER DryRun
-    Print every registry path and value that would be written. Changes nothing.
+    Print every registry path and value that would be written, and change
+    nothing at all - not even files.
 
 .PARAMETER ExportReg
     Write .\build\onshape-keybinds-<version>.reg and exit, for people who would
@@ -61,32 +64,15 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
-$RepoRoot   = $PSScriptRoot
+$RepoRoot = $PSScriptRoot
+. (Join-Path $RepoRoot 'common.ps1')
+
 $MapFile    = Join-Path $RepoRoot 'keybinds\onshape-keybinds.json'
 $AhkSource  = Join-Path $RepoRoot 'ahk\SolidWorksOnshapeControls.ahk'
 $BackupDir  = Join-Path $RepoRoot 'backup'
 $BuildDir   = Join-Path $RepoRoot 'build'
 $InstallDir = Join-Path $env:LOCALAPPDATA 'SW-Onshape-Controls'
 $Stamp      = Get-Date -Format 'yyyyMMdd-HHmmss'
-
-function Say($Message, $Color = 'Gray') { Write-Host $Message -ForegroundColor $Color }
-function Step($Message) { Write-Host ''; Write-Host "== $Message" -ForegroundColor Magenta }
-
-function Invoke-Reg {
-    # reg.exe writes "The operation completed successfully." to STDERR, which
-    # PowerShell 5.1 escalates to a terminating NativeCommandError under
-    # $ErrorActionPreference = 'Stop'. Swallow the streams and keep the exit code.
-    param([string[]] $Arguments)
-
-    $previous = $ErrorActionPreference
-    $ErrorActionPreference = 'Continue'
-    try {
-        & reg.exe @Arguments *> $null
-        return $LASTEXITCODE
-    } finally {
-        $ErrorActionPreference = $previous
-    }
-}
 
 # --------------------------------------------------------------------- input
 if (-not (Test-Path $MapFile))   { throw "Missing $MapFile - run this script from inside the repo folder." }
@@ -95,50 +81,16 @@ if (-not (Test-Path $AhkSource)) { throw "Missing $AhkSource - run this script f
 $bindings = @((Get-Content $MapFile -Raw | ConvertFrom-Json).bindings)
 if ($bindings.Count -eq 0) { throw "No bindings found in $MapFile." }
 
-# ------------------------------------------------------------- version detect
-function Get-SolidWorksYear {
-    param([string] $Requested)
-
-    if ($Requested) {
-        $clean = $Requested.Trim() -replace '(?i)^solidworks\s*', ''
-        if ($clean -notmatch '^\d{4}$') { throw "-Version expects a year such as 2025 (got '$Requested')." }
-        return $clean
-    }
-
-    $years = @()
-    $root = 'HKCU:\Software\SolidWorks'
-    if (Test-Path $root) {
-        $years = @(Get-ChildItem $root -ErrorAction SilentlyContinue | ForEach-Object {
-            if ($_.PSChildName -match '^SOLIDWORKS\s+(\d{4})$') { [int]$Matches[1] }
-        })
-    }
-
-    if (-not $years) {
-        # SolidWorks has never been launched for this user: ask the uninstall list.
-        $years = @(Get-ChildItem 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall' -ErrorAction SilentlyContinue |
-            ForEach-Object { $_.GetValue('DisplayName') } |
-            Where-Object { $_ -match '(?i)SOLIDWORKS\s+(\d{4})' } |
-            ForEach-Object { [int]([regex]::Match($_, '(\d{4})').Groups[1].Value) })
-    }
-
-    $years = @($years | Sort-Object -Unique)
-    if (-not $years) {
-        throw "Could not find an installed SolidWorks. Start SolidWorks once, then run this again, or pass -Version 2025."
-    }
-
-    $newest = ($years | Measure-Object -Maximum).Maximum
-    if ($years.Count -gt 1) {
-        Say ("SolidWorks found: {0}. Using {1}; pass -Version <year> to target another." -f ($years -join ', '), $newest) Yellow
-    }
-    return "$newest"
-}
-
+$installedYears = @(Get-InstalledSolidWorksYears)
 $year      = Get-SolidWorksYear -Requested $Version
 $SWRoot    = "HKCU:\Software\SolidWorks\SOLIDWORKS $year"
 $Customize = "$SWRoot\Customization"
 
 # ------------------------------------------------------------------- mapping
 function Get-AcceleratorEntries {
+    # One entry per registry value key we are going to write.
+    #   AddArray     = the shortcut to add
+    #   SubArray     = the SolidWorks default bound to the same key, suppressed
     param([string] $SolidWorksYear)
 
     $base = "HKCU:\Software\SolidWorks\SOLIDWORKS $SolidWorksYear\Customization"
@@ -148,31 +100,24 @@ function Get-AcceleratorEntries {
         $vk    = [int][char]$b.key
         $fVirt = 3 + $(if ($b.shift) { 4 } else { 0 })     # FVIRTKEY | FNOINVERT [| FSHIFT]
         $sub   = "${fVirt}_${vk}"
-        $label = $(if ($b.shift) { "Shift+$($b.key)" } else { "$($b.key)" })
 
         # tPlate0/1/2 = the shortcut plates SolidWorks keeps per UI context.
         foreach ($plate in 0, 1, 2) {
             $root = "$base\tPlate$plate\Custom Accelerators"
 
             $list.Add([pscustomobject]@{
-                Path   = "$root\AddArray\$sub"
-                FVirt  = $fVirt
-                Key    = $vk
-                Cmd    = [int]$b.command
-                Label  = $label
-                Action = $b.action
-                Kind   = 'add'
+                Path  = "$root\AddArray\$sub"
+                FVirt = $fVirt
+                Key   = $vk
+                Cmd   = [int]$b.command
             })
 
             if ($b.replacesCommand) {
                 $list.Add([pscustomobject]@{
-                    Path   = "$root\SubArray\$sub"
-                    FVirt  = $fVirt
-                    Key    = $vk
-                    Cmd    = [int]$b.replacesCommand
-                    Label  = $label
-                    Action = "suppress default: $($b.replacesAction)"
-                    Kind   = 'suppress'
+                    Path  = "$root\SubArray\$sub"
+                    FVirt = $fVirt
+                    Key   = $vk
+                    Cmd   = [int]$b.replacesCommand
                 })
             }
         }
@@ -180,8 +125,17 @@ function Get-AcceleratorEntries {
     return $list
 }
 
+function Format-AccelValue {
+    param([int] $FVirt, [int] $Key, [int] $Cmd)
+    @(
+        ('"fVirt"=dword:{0:x8}' -f $FVirt)
+        ('"key"=dword:{0:x8}'   -f $Key)
+        ('"cmd"=dword:{0:x8}'   -f $Cmd)
+    )
+}
+
 function ConvertTo-RegText {
-    # Renders accelerator entries as a .reg file body (Windows Registry Editor 5.00).
+    # Renders accelerator entries as a .reg body (Windows Registry Editor 5.00).
     param($Entries)
 
     $lines = New-Object System.Collections.Generic.List[string]
@@ -189,9 +143,7 @@ function ConvertTo-RegText {
     $lines.Add('')
     foreach ($e in $Entries) {
         $lines.Add("[$($e.Path -replace '^HKCU:', 'HKEY_CURRENT_USER')]")
-        $lines.Add(('"fVirt"=dword:{0:x8}' -f $e.FVirt))
-        $lines.Add(('"key"=dword:{0:x8}'   -f $e.Key))
-        $lines.Add(('"cmd"=dword:{0:x8}'   -f $e.Cmd))
+        foreach ($l in (Format-AccelValue $e.FVirt $e.Key $e.Cmd)) { $lines.Add($l) }
         $lines.Add('')
     }
     return $lines
@@ -199,32 +151,34 @@ function ConvertTo-RegText {
 
 function ConvertTo-RevertRegText {
     # For every key we are about to touch: restore its current values if it
-    # already existed, otherwise delete it. Replaying this file puts the
-    # machine back exactly as it was.
+    # already holds someone else's shortcut, otherwise delete the key. An entry
+    # that already holds exactly what we are writing is ours (from an earlier
+    # install whose backup is gone), so undoing it means deleting it too.
     param($Entries)
 
     $lines = New-Object System.Collections.Generic.List[string]
     $lines.Add('Windows Registry Editor Version 5.00')
     $lines.Add('')
-    $seen  = @{}
 
     foreach ($e in $Entries) {
-        if ($seen.ContainsKey($e.Path)) { continue }
-        $seen[$e.Path] = $true
         $regPath = $e.Path -replace '^HKCU:', 'HKEY_CURRENT_USER'
-
-        $existing = $null
+        $current = $null
         if (Test-Path $e.Path) {
-            try { $existing = Get-ItemProperty -Path $e.Path -ErrorAction Stop } catch { $existing = $null }
+            try { $current = Get-ItemProperty -Path $e.Path -ErrorAction Stop } catch { $current = $null }
         }
 
-        if ($existing -and $null -ne $existing.fVirt -and $null -ne $existing.key -and $null -ne $existing.cmd) {
-            $lines.Add("[$regPath]")
-            $lines.Add(('"fVirt"=dword:{0:x8}' -f [int]$existing.fVirt))
-            $lines.Add(('"key"=dword:{0:x8}'   -f [int]$existing.key))
-            $lines.Add(('"cmd"=dword:{0:x8}'   -f [int]$existing.cmd))
-        } else {
+        $hasValues = $current -and $null -ne $current.fVirt -and $null -ne $current.key -and $null -ne $current.cmd
+        $alreadyOurs = $hasValues -and
+            ([int]$current.fVirt -eq $e.FVirt) -and
+            ([int]$current.key   -eq $e.Key)   -and
+            ([int]$current.cmd   -eq $e.Cmd)
+
+        if (-not $hasValues -or $alreadyOurs) {
             $lines.Add("[-$regPath]")
+        }
+        else {
+            $lines.Add("[$regPath]")
+            foreach ($l in (Format-AccelValue ([int]$current.fVirt) ([int]$current.key) ([int]$current.cmd))) { $lines.Add($l) }
         }
         $lines.Add('')
     }
@@ -238,6 +192,15 @@ function Write-RegFile {
     [System.IO.File]::WriteAllText($Path, $text, [System.Text.Encoding]::Unicode)
 }
 
+function Write-BindingList {
+    param([string] $Color, [switch] $ShowCommand)
+    foreach ($b in $bindings) {
+        $label = $(if ($b.shift) { "Shift+$($b.key)" } else { "$($b.key)" })
+        if ($ShowCommand) { Say ("  {0,-8} -> {1,-22} cmd={2}" -f $label, $b.action, $b.command) $Color }
+        else              { Say ("  {0,-8} -> {1}" -f $label, $b.action) $Color }
+    }
+}
+
 $entries = Get-AcceleratorEntries -SolidWorksYear $year
 
 Say ''
@@ -245,13 +208,21 @@ Say '  Onshape Controls for SolidWorks' Cyan
 Say '  --------------------------------' DarkGray
 Say ("  SolidWorks {0}   {1} bindings   {2} registry keys" -f $year, $bindings.Count, $entries.Count)
 Say ("  Repo:      {0}" -f $RepoRoot)
+if ($installedYears.Count -gt 1 -and -not $Version) {
+    Say ("  Installed: {0}. Using {1}; pass -Version <year> to target another." -f ($installedYears -join ', '), $year) Yellow
+}
 if ($DryRun) { Say '  DRY RUN - nothing will be written' Yellow }
 
 # --------------------------------------------------------------- export only
 if ($ExportReg) {
+    $out = Join-Path $BuildDir "onshape-keybinds-$year.reg"
+    if ($DryRun) {
+        Say ''
+        Say "  dry run: would write $out" Yellow
+        return
+    }
     Step "Exporting .reg for SolidWorks $year"
     if (-not (Test-Path $BuildDir)) { New-Item -ItemType Directory -Path $BuildDir -Force | Out-Null }
-    $out = Join-Path $BuildDir "onshape-keybinds-$year.reg"
     Write-RegFile -Path $out -Lines (ConvertTo-RegText -Entries $entries)
     Say "  wrote $out" Green
     Say '  Import with: right-click the file > Merge (close SolidWorks first).' Yellow
@@ -259,8 +230,7 @@ if ($ExportReg) {
 }
 
 # ---------------------------------------------------------------- preflight
-$sw = Get-Process SLDWORKS -ErrorAction SilentlyContinue
-if ($sw -and -not $Force) {
+if ((Get-Process SLDWORKS -ErrorAction SilentlyContinue) -and -not $Force) {
     Say ''
     Say '  SolidWorks is running. Close it and run this again.' Red
     Say '  SolidWorks rewrites its shortcut table when it exits, so anything' Red
@@ -269,8 +239,8 @@ if ($sw -and -not $Force) {
     exit 1
 }
 
-if (-not $DryRun) {
-    if (-not (Test-Path $BackupDir)) { New-Item -ItemType Directory -Path $BackupDir -Force | Out-Null }
+if (-not $DryRun -and -not (Test-Path $BackupDir)) {
+    New-Item -ItemType Directory -Path $BackupDir -Force | Out-Null
 }
 
 # --------------------------------------------------------- 1. keyboard layer
@@ -278,25 +248,32 @@ if (-not $NoKeybinds) {
     Step "Keyboard layer - native SolidWorks shortcuts ($year)"
 
     if ($DryRun) {
-        foreach ($b in $bindings) {
-            $label = $(if ($b.shift) { "Shift+$($b.key)" } else { "$($b.key)" })
-            Say ("  {0,-8} -> {1,-22} cmd={2}" -f $label, $b.action, $b.command) DarkGray
-        }
+        Write-BindingList -Color DarkGray -ShowCommand
         Say ("  would write {0} keys under {1}" -f $entries.Count, $Customize) DarkYellow
     }
     else {
         # Full snapshot, in case anything ever needs a manual rescue.
-        $snapshot = Join-Path $BackupDir "Customization-v$year-$Stamp.reg"
         if (Test-Path $Customize) {
+            $snapshot = Join-Path $BackupDir "Customization-v$year-$Stamp.reg"
             $rc = Invoke-Reg -Arguments @('export', ($Customize -replace '^HKCU:', 'HKEY_CURRENT_USER'), $snapshot, '/y')
             if ($rc -eq 0) { Say "  backed up current shortcuts -> $(Split-Path $snapshot -Leaf)" DarkGray }
             else { Say '  could not export your existing shortcuts (continuing; revert point still written)' Yellow }
         }
 
-        # Surgical revert file: restores or deletes exactly the keys below.
-        $revert = Join-Path $BackupDir "customaccel-v$year-$Stamp.reg"
-        Write-RegFile -Path $revert -Lines (ConvertTo-RevertRegText -Entries $entries)
-        Say "  wrote revert point -> $(Split-Path $revert -Leaf)" DarkGray
+        # Surgical revert point. The FIRST one for a given SolidWorks year is
+        # the one that matters: it describes the machine before this tool was
+        # ever installed, so later installs reuse it instead of overwriting it
+        # with our own layout (which would make uninstall a no-op).
+        $revert = Get-ChildItem $BackupDir -Filter "customaccel-v$year-*.reg" -ErrorAction SilentlyContinue |
+            Sort-Object LastWriteTime | Select-Object -First 1 -ExpandProperty FullName
+        if ($revert) {
+            Say "  keeping original revert point -> $(Split-Path $revert -Leaf)" DarkGray
+        }
+        else {
+            $revert = Join-Path $BackupDir "customaccel-v$year-$Stamp.reg"
+            Write-RegFile -Path $revert -Lines (ConvertTo-RevertRegText -Entries $entries)
+            Say "  wrote revert point -> $(Split-Path $revert -Leaf)" DarkGray
+        }
 
         foreach ($e in $entries) {
             if (-not (Test-Path $e.Path)) { New-Item -Path $e.Path -Force | Out-Null }
@@ -305,10 +282,7 @@ if (-not $NoKeybinds) {
             New-ItemProperty -Path $e.Path -Name 'cmd'   -Value $e.Cmd   -PropertyType DWord -Force | Out-Null
         }
 
-        foreach ($b in $bindings) {
-            $label = $(if ($b.shift) { "Shift+$($b.key)" } else { "$($b.key)" })
-            Say ("  {0,-8} -> {1}" -f $label, $b.action) Green
-        }
+        Write-BindingList -Color Green
 
         # Verify from the registry, not from what we think we wrote.
         $addRoot = "$Customize\tPlate0\Custom Accelerators\AddArray"
@@ -334,8 +308,8 @@ Step 'Mouse layer - AutoHotkey v2'
 
 function Find-AutoHotkey {
     $candidates = @()
-    if ($env:LOCALAPPDATA)   { $candidates += (Join-Path $env:LOCALAPPDATA 'Programs\AutoHotkey\v2\AutoHotkey64.exe') }
-    if ($env:ProgramFiles)   { $candidates += (Join-Path $env:ProgramFiles 'AutoHotkey\v2\AutoHotkey64.exe') }
+    if ($env:LOCALAPPDATA)       { $candidates += (Join-Path $env:LOCALAPPDATA 'Programs\AutoHotkey\v2\AutoHotkey64.exe') }
+    if ($env:ProgramFiles)       { $candidates += (Join-Path $env:ProgramFiles 'AutoHotkey\v2\AutoHotkey64.exe') }
     if (${env:ProgramFiles(x86)}) { $candidates += (Join-Path ${env:ProgramFiles(x86)} 'AutoHotkey\v2\AutoHotkey64.exe') }
     foreach ($p in $candidates) { if ($p -and (Test-Path $p)) { return (Resolve-Path $p).Path } }
     $cmd = Get-Command 'AutoHotkey64.exe' -ErrorAction SilentlyContinue
@@ -378,8 +352,7 @@ else {
     Start-Sleep -Milliseconds 400
 
     if (-not $NoAutostart) {
-        $startupDir = [Environment]::GetFolderPath('Startup')
-        $lnk = Join-Path $startupDir 'SolidWorks Onshape Controls.lnk'
+        $lnk = Join-Path ([Environment]::GetFolderPath('Startup')) 'SolidWorks Onshape Controls.lnk'
         $shell = New-Object -ComObject WScript.Shell
         $sc = $shell.CreateShortcut($lnk)
         $sc.TargetPath       = $ahkExe
@@ -401,10 +374,13 @@ if ($DryRun) {
     Say '  Re-run without -DryRun to apply.' Yellow
     return
 }
+
 if (-not $NoKeybinds) { Say "  Keyboard: SolidWorks $year now has the Onshape key layout." Green }
-if ($ahkExe) { Say '  Mouse:    right-drag rotates, middle-drag pans (look for the green H in the tray).' Green }
-if (-not $ahkExe) { Say '  Mouse:    skipped - AutoHotkey v2 is not installed.' Yellow }
+if ($ahkExe)          { Say '  Mouse:    right-drag rotates, middle-drag pans (look for the green H in the tray).' Green }
+else                  { Say '  Mouse:    skipped - AutoHotkey v2 is not installed.' Yellow }
+
 Say ''
-Say "  Next: start SolidWorks and open a part. Press C for Circle, Shift+E to extrude," DarkGray
-Say "  right-drag to rotate. Undo everything later with .\Uninstall.ps1" DarkGray
+if (-not $NoKeybinds) { Say '  Next: start SolidWorks and open a part. C = Circle, Shift+E = Extrude,' DarkGray }
+if ($ahkExe)          { Say '  right-drag = rotate, middle-drag = pan.' DarkGray }
+if (-not $NoKeybinds) { Say '  Undo everything later with .\Uninstall.ps1' DarkGray }
 Say ("  Backups: {0}" -f $BackupDir) DarkGray

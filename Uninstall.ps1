@@ -6,9 +6,8 @@
 .DESCRIPTION
     Reverses Install.ps1:
       * stops the installed AutoHotkey script and deletes the Startup shortcut
-      * restores the shortcut registry keys from the newest revert point in
-        .\backup (keys Install.ps1 created are deleted, keys it overwrote get
-        their old values back)
+      * replays the revert point in .\backup, which restores the shortcuts that
+        were there before the install and deletes the ones it added
       * removes %LOCALAPPDATA%\SW-Onshape-Controls
 
     SolidWorks must be closed, for the same reason as installation: it
@@ -17,8 +16,8 @@
     The backup .reg files are kept, so nothing is ever lost.
 
 .PARAMETER BackupFile
-    Specific revert .reg to replay. Default: newest customaccel-*.reg in
-    .\backup.
+    Specific revert .reg to replay. Default: the revert point for the newest
+    SolidWorks year that was installed.
 
 .PARAMETER Force
     Continue even if SolidWorks is running.
@@ -34,29 +33,12 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
-$RepoRoot   = $PSScriptRoot
-$BackupDir  = Join-Path $RepoRoot 'backup'
-$InstallDir = Join-Path $env:LOCALAPPDATA 'SW-Onshape-Controls'
+$RepoRoot = $PSScriptRoot
+. (Join-Path $RepoRoot 'common.ps1')
+
+$BackupDir     = Join-Path $RepoRoot 'backup'
+$InstallDir    = Join-Path $env:LOCALAPPDATA 'SW-Onshape-Controls'
 $InstallScript = Join-Path $InstallDir 'SolidWorksOnshapeControls.ahk'
-
-function Say($Message, $Color = 'Gray') { Write-Host $Message -ForegroundColor $Color }
-function Step($Message) { Write-Host ''; Write-Host "== $Message" -ForegroundColor Magenta }
-
-function Invoke-Reg {
-    # reg.exe writes "The operation completed successfully." to STDERR, which
-    # PowerShell 5.1 escalates to a terminating NativeCommandError under
-    # $ErrorActionPreference = 'Stop'. Swallow the streams and keep the exit code.
-    param([string[]] $Arguments)
-
-    $previous = $ErrorActionPreference
-    $ErrorActionPreference = 'Continue'
-    try {
-        & reg.exe @Arguments *> $null
-        return $LASTEXITCODE
-    } finally {
-        $ErrorActionPreference = $previous
-    }
-}
 
 Say ''
 Say '  Onshape Controls for SolidWorks - uninstall' Cyan
@@ -101,18 +83,6 @@ if (Test-Path $InstallDir) {
 # ---------------------------------------------------------- 2. restore keyboard
 Step 'Keyboard layer'
 
-function Get-SolidWorksYear {
-    $years = @()
-    $root = 'HKCU:\Software\SolidWorks'
-    if (Test-Path $root) {
-        $years = @(Get-ChildItem $root -ErrorAction SilentlyContinue | ForEach-Object {
-            if ($_.PSChildName -match '^SOLIDWORKS\s+(\d{4})$') { [int]$Matches[1] }
-        })
-    }
-    if (-not $years) { return $null }
-    return "$(($years | Measure-Object -Maximum).Maximum)"
-}
-
 $revertFile = $null
 if ($BackupFile) {
     if (-not (Test-Path $BackupFile)) { throw "No such file: $BackupFile" }
@@ -129,12 +99,22 @@ if ($revertFile) {
     if ($rc -ne 0) { throw "reg import failed for $revertFile (exit $rc)" }
     Say "  replayed $(Split-Path $revertFile -Leaf)" Green
     Say '  SolidWorks shortcuts are back to how they were before the install.' Green
+
+    $others = @(Get-ChildItem $BackupDir -Filter 'customaccel-v*.reg' -ErrorAction SilentlyContinue |
+        Where-Object { $_.FullName -ne $revertFile })
+    if ($others.Count -gt 0) {
+        Say ''
+        Say '  NOTE: a revert point for another SolidWorks year is still here:' Yellow
+        $others | ForEach-Object { Say ("    {0}" -f $_.Name) DarkGray }
+        Say '  Run this script again with -BackupFile <name> to undo that one too.' Yellow
+    }
 }
 else {
-    $year = Get-SolidWorksYear
     Say '  No revert point found in .\backup - nothing was restored.' Yellow
+    $year = $null
+    try { $year = Get-SolidWorksYear } catch { $year = $null }
     if ($year) {
-        Say "  To clear the shortcuts by hand, delete the value keys under:" Yellow
+        Say '  To clear the shortcuts by hand, delete the value keys under:' Yellow
         Say "    HKCU\Software\SolidWorks\SOLIDWORKS $year\Customization\tPlate0\Custom Accelerators\AddArray" DarkGray
     }
 }

@@ -16,7 +16,9 @@ Two small layers, no add-ins, no admin rights, nothing installed system-wide:
 ## Requirements
 
 - Windows 10 or 11
-- SolidWorks 2021 or newer (developed and tested on SolidWorks 2026)
+- SolidWorks — this was built and tested on **2026**. Nothing is hardcoded to a version (the installer
+  detects which year you have), so 2024 and 2025 are expected to work too; if one key does nothing
+  there, see [Troubleshooting](#troubleshooting)
 - [AutoHotkey v2](https://www.autohotkey.com/) for the mouse layer only — the keyboard shortcuts work without it
 
 No administrator rights needed. Everything lives under your own user profile.
@@ -169,6 +171,9 @@ so they are the real menu IDs rather than guesses.
 **Or use SolidWorks itself.** *Tools > Customize > Keyboard* works normally on top of this. Just know
 that running `Install.ps1` again will overwrite what you set there.
 
+Running the installer more than once is safe: the first revert point it wrote for that SolidWorks year
+is kept, so a later `Uninstall.ps1` still restores the shortcuts you had before you ever installed this.
+
 **Only want one layer.**
 
 ```powershell
@@ -227,6 +232,8 @@ powershell -ExecutionPolicy Bypass -File .\Uninstall.ps1
 It stops the script, removes the Startup shortcut and the installed copy, and replays the revert
 point in `backup\`: shortcuts the installer created are deleted, shortcuts it overwrote get their
 old values back. Your `backup\` .reg files are never deleted, so you can replay any of them later.
+If you installed for more than one SolidWorks year, run it again with `-BackupFile <name>` for the
+other one — it tells you the file name.
 
 ---
 
@@ -235,6 +242,7 @@ old values back. Your `backup\` .reg files are never deleted, so you can replay 
 ```
 Install.ps1                        one-shot installer (keyboard + mouse)
 Uninstall.ps1                      puts everything back
+common.ps1                         helpers both scripts share
 ahk/SolidWorksOnshapeControls.ahk  the mouse layer (AutoHotkey v2)
 keybinds/onshape-keybinds.json     the keyboard mapping table
 backup/                            created on install: your original shortcuts
