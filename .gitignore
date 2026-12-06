@@ -1,0 +1,8 @@
+# Registry exports and generated .reg files contain this machine's settings.
+backup/
+build/
+
+# Windows junk
+Thumbs.db
+desktop.ini
+*.lnk

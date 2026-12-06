@@ -1,0 +1,29 @@
+{
+  "comment": "Onshape-style keyboard layout for SolidWorks. 'command' values are SolidWorks menu command IDs (resource-verified against sldresu.dll RT_MENU / RT_STRING / RT_ACCELERATOR in SOLIDWORKS 2026). 'replacesCommand' is the SolidWorks default bound to the same key; it is suppressed so only one action fires. fVirt = FVIRTKEY(1) | FNOINVERT(2) [| FSHIFT(4)] and is derived from 'shift' at install time.",
+  "bindings": [
+    { "key": "C", "shift": false, "command": 32885, "action": "Circle",               "replacesCommand": 38335, "replacesAction": "Expand/Collapse Tree" },
+    { "key": "R", "shift": false, "command": 43658, "action": "Center Rectangle",     "replacesCommand": 51573, "replacesAction": "Browse Recent Documents" },
+    { "key": "G", "shift": false, "command": 32978, "action": "Corner Rectangle",     "replacesCommand": 33168, "replacesAction": "Magnified Selection" },
+    { "key": "D", "shift": false, "command": 32862, "action": "Smart Dimension",      "replacesCommand": 52208, "replacesAction": "Move Selection Breadcrumbs" },
+    { "key": "M", "shift": false, "command": 32926, "action": "Trim" },
+    { "key": "X", "shift": false, "command": 32931, "action": "Extend",               "replacesCommand": 33773, "replacesAction": "Filter Faces" },
+    { "key": "Q", "shift": false, "command": 33094, "action": "Construction Geometry","replacesCommand": 53162, "replacesAction": "Planes/Origins toggle" },
+    { "key": "T", "shift": false, "command": 32945, "action": "Add Relation",         "replacesCommand": 52546, "replacesAction": "Select over Geometry" },
+    { "key": "U", "shift": false, "command": 32923, "action": "Convert Entities" },
+    { "key": "N", "shift": false, "command": 33594, "action": "Normal To",            "replacesCommand": 41636, "replacesAction": "Next Edge" },
+
+    { "key": "E", "shift": true,  "command": 32771, "action": "Extruded Boss/Base" },
+    { "key": "W", "shift": true,  "command": 32818, "action": "Revolved Boss/Base" },
+    { "key": "F", "shift": true,  "command": 32773, "action": "Fillet" },
+    { "key": "S", "shift": true,  "command": 32884, "action": "Sketch" },
+    { "key": "H", "shift": true,  "command": 37883, "action": "View Sketches" },
+
+    { "key": "1", "shift": true,  "command": 33579, "action": "Front view" },
+    { "key": "2", "shift": true,  "command": 33580, "action": "Back view" },
+    { "key": "3", "shift": true,  "command": 33582, "action": "Left view" },
+    { "key": "4", "shift": true,  "command": 33583, "action": "Right view" },
+    { "key": "5", "shift": true,  "command": 33581, "action": "Top view" },
+    { "key": "6", "shift": true,  "command": 33584, "action": "Bottom view" },
+    { "key": "7", "shift": true,  "command": 33585, "action": "Isometric view" }
+  ]
+}
