@@ -81,17 +81,22 @@ try {
 }
 if ($stopped -gt 0) { Say "  stopped $stopped running script(s)" Green } else { Say '  nothing was running' DarkGray }
 
-$removedShortcuts = @(Remove-ScriptStartupShortcuts)
-if ($removedShortcuts.Count -gt 0) {
-    $removedShortcuts | ForEach-Object { Say "  removed Startup shortcut -> $_" Green }
+$managedShortcut = Join-Path ([Environment]::GetFolderPath('Startup')) $ManagedShortcutName
+if (Test-Path $managedShortcut) {
+    Remove-Item -LiteralPath $managedShortcut -Force
+    Say '  removed its Startup shortcut' Green
 } else {
-    Say '  no Startup shortcut' DarkGray
+    Say '  it had no Startup shortcut' DarkGray
 }
 
-# No -BackupDir here: the installer already saved the entries that predate it,
-# and backing up our own shortcut would just restore it again below.
-foreach ($restored in @(Restore-ScriptStartupShortcuts -BackupDir $BackupDir)) {
+# Give back any Startup entry the installer set aside. Anything else in the
+# Startup folder is the user's own copy and is deliberately left alone.
+$restoredShortcuts = @(Restore-ScriptStartupShortcuts -BackupDir $BackupDir)
+foreach ($restored in $restoredShortcuts) {
     Say "  restored your original Startup shortcut -> $restored" Green
+}
+if ($restoredShortcuts.Count -gt 0) {
+    Say '  (it starts again at your next login)' DarkGray
 }
 
 if (Test-Path $InstallDir) {

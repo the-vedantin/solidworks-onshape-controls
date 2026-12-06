@@ -332,7 +332,7 @@ Step 'Mouse layer - AutoHotkey v2'
 
 $ahkExe          = Find-AutoHotkey
 $installedScript = Join-Path $InstallDir 'SolidWorksOnshapeControls.ahk'
-$startupShortcut = Join-Path ([Environment]::GetFolderPath('Startup')) 'SolidWorks Onshape Controls.lnk'
+$startupShortcut = Join-Path ([Environment]::GetFolderPath('Startup')) $ManagedShortcutName
 
 if (-not $ahkExe) {
     Say '  AutoHotkey v2 was not found.' Yellow

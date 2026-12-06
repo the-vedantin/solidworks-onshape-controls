@@ -59,6 +59,10 @@ function Get-SolidWorksYear {
 # Revert points are named by the one pattern both scripts must agree on.
 $RevertFilePattern = 'customaccel-v*.reg'
 
+# The Startup shortcut the installer owns. Uninstall removes exactly this one
+# and nothing else, so a copy the user set up themselves is never destroyed.
+$ManagedShortcutName = 'SolidWorks Onshape Controls.lnk'
+
 function Get-RevertPoints {
     # Oldest first. The FIRST revert point written for a SolidWorks year
     # describes the machine before this tool was ever installed, so install

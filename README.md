@@ -40,7 +40,8 @@ SolidWorks running.
 
 ### 3. Run the installer
 
-Unzip this repo somewhere you will keep it, for example `Documents\solidworks-onshape-controls`.
+Get the files first: on the GitHub page click **Code** > **Download ZIP** (or `git clone` it), then
+unzip it somewhere you will keep it, for example `Documents\solidworks-onshape-controls`.
 
 Open PowerShell in that folder — click the address bar in File Explorer, type `powershell`, press Enter —
 and run:
